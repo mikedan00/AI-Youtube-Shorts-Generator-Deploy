@@ -294,69 +294,85 @@ class Composer:
             print(f"   ⚠️ Talking-avatar generation failed for scene {scene['id']}: {e}")
             return None
 
+    def _xfade_pair(self, clip_a, clip_b, out_path, effect, trans_dur, final):
+        """
+        Crossfades exactly TWO clips (a -> b) into out_path.
+        Only two inputs are ever open, so peak memory stays low — this is what
+        lets the stitch fit inside a 1GB Streamlit Cloud container.
+        """
+        dur_a = self.get_duration(clip_a)
+        offset = max(dur_a - trans_dur, 0)
+
+        in_a = ffmpeg.input(clip_a)
+        in_b = ffmpeg.input(clip_b)
+        v = ffmpeg.filter([in_a.video, in_b.video], 'xfade',
+                          transition=effect, duration=trans_dur, offset=offset)
+        a = ffmpeg.filter([in_a.audio, in_b.audio], 'acrossfade', d=trans_dur)
+
+        kwargs = dict(vcodec='libx264', acodec='aac', pix_fmt='yuv420p',
+                      preset='veryfast', crf=20, threads=2)
+        if final:
+            kwargs['movflags'] = 'faststart'  # Windows/streaming compatibility
+        ffmpeg.output(v, a, out_path, **kwargs).run(overwrite_output=True, quiet=True)
+
     def concatenate_with_transitions(self, video_paths, output_filename="final_short.mp4"):
         """
-        Stitches rendered scenes together.
-        INCLUDES FIXES FOR: Windows 0x80004005 Error & Playback Issues.
+        Stitches rendered scenes together with xfade transitions.
+
+        DEPLOY BUILD: uses INCREMENTAL PAIRWISE stitching (two clips at a time,
+        writing an intermediate each step) instead of one giant N-input
+        filtergraph. The single-graph approach opens every scene's decoder at
+        once and OOM-kills on low-RAM hosts (Streamlit Cloud free tier = 1GB);
+        pairwise keeps only two clips in memory. Transitions are preserved.
         """
-        print("🎬 Stitching final video...")
+        print("🎬 Stitching final video (low-memory pairwise)...")
         output_path = os.path.join(self.final_dir, output_filename)
-        
+
         if os.path.exists(output_path):
             try:
                 os.remove(output_path)
-            except:
+            except Exception:
                 print("⚠️ Warning: Could not delete old file. It might be open in a player.")
 
+        video_paths = [p for p in video_paths if p]
         if not video_paths:
             return None
 
-        input1 = ffmpeg.input(video_paths[0])
-        v_stream = input1.video
-        a_stream = input1.audio
-        
-        current_dur = self.get_duration(video_paths[0])
+        # Single scene: just normalise it into the final container.
+        if len(video_paths) == 1:
+            try:
+                ffmpeg.input(video_paths[0]).output(
+                    output_path, vcodec='libx264', acodec='aac',
+                    pix_fmt='yuv420p', preset='veryfast', crf=20,
+                    movflags='faststart',
+                ).run(overwrite_output=True, quiet=True)
+                print(f"✅ FINAL VIDEO SAVED: {output_path}")
+                return output_path
+            except ffmpeg.Error as e:
+                print(f"❌ Stitching Error: {e.stderr.decode('utf8') if e.stderr else e}")
+                return None
 
-        for i in range(1, len(video_paths)):
-            next_clip = ffmpeg.input(video_paths[i])
-            next_dur = self.get_duration(video_paths[i])
-            
-            trans_dur = 0.5
-            offset = current_dur - trans_dur
-            
-            effect = random.choice(self.transitions)
-            print(f"   ✨ Transition {i}: '{effect}' at {offset:.2f}s")
-
-            v_stream = ffmpeg.filter(
-                [v_stream, next_clip.video], 
-                'xfade', 
-                transition=effect, 
-                duration=trans_dur, 
-                offset=offset
-            )
-            
-            a_stream = ffmpeg.filter(
-                [a_stream, next_clip.audio], 
-                'acrossfade', 
-                d=trans_dur
-            )
-            
-            current_dur = (current_dur + next_dur) - trans_dur
-
+        trans_dur = 0.5
+        accum = video_paths[0]
+        accum_is_temp = False
         try:
-            runner = ffmpeg.output(
-                v_stream, 
-                a_stream, 
-                output_path, 
-                vcodec='libx264',   # Standard H.264 video
-                acodec='aac',       # Standard AAC audio
-                pix_fmt='yuv420p',  # 🔥 FIX 1: Windows compatibility
-                movflags='faststart', # 🔥 FIX 2: Corruption fix
-                preset='medium' 
-            )
-            
-            runner.run(overwrite_output=True, quiet=False)
-            
+            for i in range(1, len(video_paths)):
+                is_last = (i == len(video_paths) - 1)
+                step_out = output_path if is_last else os.path.join(self.temp_dir, f"_stitch_{i}.mp4")
+                effect = random.choice(self.transitions)
+                print(f"   ✨ Transition {i}/{len(video_paths) - 1}: '{effect}'")
+
+                self._xfade_pair(accum, video_paths[i], step_out, effect, trans_dur, final=is_last)
+
+                # drop the previous intermediate to free disk
+                if accum_is_temp:
+                    try:
+                        os.remove(accum)
+                    except Exception:
+                        pass
+                accum = step_out
+                accum_is_temp = not is_last
+
             print(f"✅ FINAL VIDEO SAVED: {output_path}")
             return output_path
 
