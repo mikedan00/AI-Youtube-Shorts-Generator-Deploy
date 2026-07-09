@@ -1,0 +1,9 @@
+[theme]
+primaryColor = "#FF4B4B"
+base = "dark"
+
+[server]
+maxUploadSize = 500
+
+[browser]
+gatherUsageStats = false

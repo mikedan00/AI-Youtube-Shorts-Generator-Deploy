@@ -1,0 +1,26 @@
+# Secrets — NEVER commit these
+.env
+.streamlit/secrets.toml
+
+# Python
+venv/
+__pycache__/
+*.pyc
+
+# System
+.DS_Store
+Thumbs.db
+*.log
+
+# Generated media (keep the empty dirs via .gitkeep)
+/assets/audio_clips/*
+!/assets/audio_clips/.gitkeep
+/assets/video_clips/*
+!/assets/video_clips/.gitkeep
+/assets/temp/*
+!/assets/temp/.gitkeep
+/assets/final/*
+!/assets/final/.gitkeep
+
+# User-uploaded custom avatars (keep the default avatars.mp4)
+/assets/avatar/custom_avatar*

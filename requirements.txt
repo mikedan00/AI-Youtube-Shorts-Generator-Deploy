@@ -1,0 +1,7 @@
+edge-tts>=7.0.0
+huggingface_hub>=0.28.0
+python-dotenv>=1.0.1
+requests>=2.31.0
+ffmpeg-python>=0.2.0
+mutagen>=1.47.0
+streamlit>=1.40.0
